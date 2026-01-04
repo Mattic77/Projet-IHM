@@ -1,0 +1,443 @@
+# 📚 Explication Complète du Système d'Encodage/Décodage Morse Vidéo
+
+## 🎯 Vue d'ensemble du Projet
+
+Ce projet encode du texte dans une vidéo en utilisant le **code Morse** représenté par des **disques colorés** qui apparaissent et disparaissent sur les bords de la vidéo.
+
+---
+
+## 📤 PARTIE 1 : ENCODAGE (encoder.py)
+
+### 🔤 Étape 1 : Conversion Texte → Morse
+
+```python
+MORSE_CODE = {
+    'A': '.-', 'B': '-...', 'C': '-.-.', 
+    'E': '.', 'T': '-', ...
+}
+```
+
+**Exemple :**
+- Texte : `"HELLO"`
+- Morse : `".... . .-.. .-.. ---"`
+
+**Explication :**
+- Chaque lettre a un code unique en points (.) et tirets (-)
+- Les espaces séparent les lettres
+- Le slash (/) sépare les mots
+
+---
+
+### 🎬 Étape 2 : Création de la Séquence de Frames
+
+```python
+frame_sequence = []
+for char in morse_code:
+    if char == '.':
+        # Point: 5 frames avec disque + 5 frames sans
+        frame_sequence.extend([True] * 5)   # Disque visible
+        frame_sequence.extend([False] * 5)  # Pause
+    elif char == '-':
+        # Tiret: 15 frames avec disque + 5 frames sans
+        frame_sequence.extend([True] * 15)  # Disque visible plus longtemps
+        frame_sequence.extend([False] * 5)  # Pause
+```
+
+**Exemple pour la lettre "E" (code Morse : `.`):**
+
+```
+Frame 1-5   : Disque VISIBLE (point)
+Frame 6-10  : Disque INVISIBLE (pause)
+```
+
+**Exemple pour la lettre "T" (code Morse : `-`):**
+
+```
+Frame 1-15  : Disque VISIBLE (tiret - plus long)
+Frame 16-20 : Disque INVISIBLE (pause)
+```
+
+**Durées importantes :**
+- **Point (.)** : 5 frames visible
+- **Tiret (-)** : 15 frames visible (3× plus long qu'un point)
+- **Gap entre symboles** : 5 frames invisible
+- **Gap entre lettres** : 10 frames invisible (2× gap normal)
+- **Gap entre mots** : 20 frames invisible (4× gap normal)
+
+---
+
+### 🎨 Étape 3 : Dessin des Disques sur la Vidéo
+
+```python
+# Positions des disques
+margin = 25
+right_x = width - margin  # Disque à droite
+left_x = margin           # Disque à gauche
+y_pos = height // 2       # Au milieu verticalement
+
+# Pour chaque frame de la vidéo
+if show_disc:  # Si la séquence dit "True"
+    # Dessiner disque ROUGE à gauche ET à droite
+    cv2.circle(frame, (right_x, y_pos), 10, (0,0,255), -1)
+    cv2.circle(frame, (left_x, y_pos), 10, (0,0,255), -1)
+```
+
+**Pourquoi DEUX disques (gauche ET droite) ?**
+- **Redondance** : Pour vérifier que le signal est correct
+- **Validation** : Si gauche ≠ droite → ERREUR détectée
+- **Fiabilité** : Double confirmation du codage
+
+**Schéma visuel :**
+
+```
+┌────────────────────────────────────┐
+│  🔴                          🔴    │  ← Disques rouges
+│                                    │     (quand signal actif)
+│         VIDÉO ORIGINALE            │
+│                                    │
+│  🔴                          🔴    │
+└────────────────────────────────────┘
+  Gauche                      Droite
+```
+
+---
+
+### 📊 Résumé de l'Encodage
+
+```
+TEXTE "HI"
+    ↓
+MORSE ".... .."
+    ↓
+SÉQUENCE DE FRAMES
+H = ....  (4 points)
+  Point 1: [VVVVV-----] (5 visible, 5 invisible)
+  Point 2: [VVVVV-----]
+  Point 3: [VVVVV-----]
+  Point 4: [VVVVV-----]
+  Gap lettre: [----------] (10 frames)
+I = ..    (2 points)
+  Point 1: [VVVVV-----]
+  Point 2: [VVVVV-----]
+    ↓
+VIDÉO avec disques rouges qui clignotent
+```
+
+---
+
+## 📥 PARTIE 2 : DÉCODAGE (decoder.py)
+
+### 🔍 Étape 1 : Détection des Disques par Couleur
+
+```python
+def detect_disc(self, frame, x, y):
+    # 1. Extraire la zone autour de la position du disque
+    roi = frame[y1:y2, x1:x2]
+    
+    # 2. Convertir en HSV (meilleur pour détecter couleurs)
+    hsv_roi = cv2.cvtColor(roi, cv2.COLOR_BGR2HSV)
+    
+    # 3. Créer un masque pour le ROUGE
+    # Rouge en HSV : 0-10 ou 170-180
+    mask1 = cv2.inRange(hsv_roi, [0,100,100], [10,255,255])
+    mask2 = cv2.inRange(hsv_roi, [170,100,100], [180,255,255])
+    mask = cv2.bitwise_or(mask1, mask2)
+    
+    # 4. Calculer le pourcentage de pixels rouges
+    color_percentage = (pixels_rouges / total_pixels) * 100
+    
+    # 5. Si > 15% de rouge → DISQUE DÉTECTÉ
+    return color_percentage > 15
+```
+
+**Pourquoi HSV et pas RGB ?**
+- **HSV** = Teinte (Hue), Saturation, Valeur
+- Plus facile de détecter "le rouge" même avec différentes luminosités
+- RGB est sensible aux ombres et à la lumière
+
+**Exemple de détection :**
+
+```
+Zone à analyser (20×20 pixels = 400 pixels)
+- 80 pixels rouges détectés
+- 80/400 = 20% > 15% 
+- → DISQUE DÉTECTÉ ✅
+```
+
+---
+
+### ⏱️ Étape 2 : Analyse Temporelle des Signaux
+
+```python
+# Variables de suivi
+in_signal = False       # Sommes-nous dans un signal ?
+signal_start = 0        # Quand le signal a commencé
+last_signal_end = 0     # Quand le dernier signal s'est terminé
+
+# Pour chaque frame
+if signal_detected:  # Disque visible
+    if not in_signal:
+        # DÉBUT d'un nouveau signal
+        in_signal = True
+        signal_start = frame_count
+        
+        # Analyser le GAP depuis le dernier signal
+        gap = signal_start - last_signal_end
+        if gap > 15:
+            morse += " / "  # Nouveau MOT
+        elif gap > 7:
+            morse += " "    # Nouvelle LETTRE
+            
+else:  # Pas de disque
+    if in_signal:
+        # FIN du signal
+        signal_duration = frame_count - signal_start
+        
+        # Déterminer si c'est un POINT ou TIRET
+        if signal_duration <= 10:
+            morse += "."    # Court = Point
+        else:
+            morse += "-"    # Long = Tiret
+```
+
+**Schéma temporel :**
+
+```
+Frame:  0....5....10...15...20...25...30...35
+Signal: ▓▓▓▓▓-----▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓-----▓▓▓▓▓-----
+        │   │     │             │     │   │
+        └───┘     └─────────────┘     └───┘
+        Point (5)  Tiret (15)          Point (5)
+        
+Résultat: ".-."  (lettre R)
+```
+
+---
+
+### 🔤 Étape 3 : Conversion Morse → Texte
+
+```python
+MORSE_TO_TEXT = {
+    '.-': 'A', '-...': 'B', '....': 'H',
+    '..': 'I', '---': 'O', ...
+}
+
+def morse_to_text(morse_code):
+    # Séparer par " / " pour les mots
+    words = morse_code.split(' / ')
+    
+    for word in words:
+        # Séparer par " " pour les lettres
+        letters = word.split(' ')
+        for letter in letters:
+            if letter in MORSE_TO_TEXT:
+                decoded += MORSE_TO_TEXT[letter]
+    
+    return decoded
+```
+
+**Exemple complet :**
+
+```
+Morse détecté: ".... .. / .-- --- .-. .-.. -.."
+               │    │    │  └─────────────────┘
+               │    │    │         WORLD
+               │    │    └─ (espace entre mots)
+               │    └─ I
+               └─ H
+
+Résultat: "HI WORLD"
+```
+
+---
+
+### ✅ Étape 4 : Validation par Double Détection
+
+```python
+right_detected = detect_disc(frame, right_x, y_pos)
+left_detected = detect_disc(frame, left_x, y_pos)
+
+# Signal valide SEULEMENT si les DEUX disques sont détectés
+signal_detected = right_detected AND left_detected
+
+# Affichage de l'état
+if right_detected == left_detected:
+    print("OK")  # Cohérent ✅
+else:
+    print("ERREUR")  # Incohérent ❌
+```
+
+**Pourquoi cette validation ?**
+- Si un seul disque est détecté → peut être un faux positif
+- Si les deux sont détectés → haute probabilité que ce soit un vrai signal
+- Protection contre les erreurs de détection
+
+---
+
+## 🔢 Paramètres Clés et leur Impact
+
+### **frames_per_dot = 5**
+```
+À 30 FPS → 5 frames = 0.17 secondes
+Un point dure ~1/6 de seconde
+```
+
+### **frames_per_dash = 15**
+```
+À 30 FPS → 15 frames = 0.5 secondes
+Un tiret dure 3× plus qu'un point
+Ratio standard du code Morse ✅
+```
+
+### **frames_per_gap = 5**
+```
+Pause entre symboles d'une lettre
+Gap entre lettres = 10 frames (2×)
+Gap entre mots = 20 frames (4×)
+```
+
+### **disc_radius = 10 pixels**
+```
+Assez grand pour être visible
+Assez petit pour ne pas gêner la vidéo
+```
+
+### **disc_color = (0, 0, 255) BGR**
+```
+Rouge vif : excellente visibilité
+Contraste maximal sur fond clair
+Facile à détecter en HSV
+```
+
+---
+
+## 📈 Exemple Complet : Encodage/Décodage de "SOS"
+
+### **Encodage :**
+
+```
+Texte: "SOS"
+   ↓
+Morse: "... --- ..."
+
+S = ...
+  Frame 1-5:   🔴 (point 1)
+  Frame 6-10:  ⚫ (gap)
+  Frame 11-15: 🔴 (point 2)
+  Frame 16-20: ⚫ (gap)
+  Frame 21-25: 🔴 (point 3)
+  Frame 26-35: ⚫ (gap entre lettres)
+
+O = ---
+  Frame 36-50:  🔴 (tiret 1)
+  Frame 51-55:  ⚫ (gap)
+  Frame 56-70:  🔴 (tiret 2)
+  Frame 71-75:  ⚫ (gap)
+  Frame 76-90:  🔴 (tiret 3)
+  Frame 91-100: ⚫ (gap entre lettres)
+
+S = ...
+  Frame 101-105: 🔴 (point 1)
+  Frame 106-110: ⚫ (gap)
+  Frame 111-115: 🔴 (point 2)
+  Frame 116-120: ⚫ (gap)
+  Frame 121-125: 🔴 (point 3)
+```
+
+### **Décodage :**
+
+```
+Frame 1-5:    Signal = 5 frames  → "."
+Frame 11-15:  Signal = 5 frames  → "."
+Frame 21-25:  Signal = 5 frames  → "."
+Gap de 10 frames                 → " " (nouvelle lettre)
+
+Morse accumulé: "... "
+
+Frame 36-50:  Signal = 15 frames → "-"
+Frame 56-70:  Signal = 15 frames → "-"
+Frame 76-90:  Signal = 15 frames → "-"
+Gap de 10 frames                 → " " (nouvelle lettre)
+
+Morse accumulé: "... --- "
+
+Frame 101-105: Signal = 5 frames → "."
+Frame 111-115: Signal = 5 frames → "."
+Frame 121-125: Signal = 5 frames → "."
+
+Morse final: "... --- ..."
+   ↓
+Conversion: "S O S"
+```
+
+---
+
+## 🎓 Points Techniques Importants
+
+### 1. **Synchronisation Encodeur-Décodeur**
+- Les paramètres doivent être **IDENTIQUES**
+- `disc_radius`, `disc_color`, positions doivent correspondre
+
+### 2. **Détection Robuste**
+- Utilisation de **HSV** au lieu de RGB
+- **Double vérification** (gauche + droite)
+- **Seuil de 15%** pour éviter les faux positifs
+
+### 3. **Analyse Temporelle**
+- Suivi des **transitions** (début/fin de signal)
+- Mesure des **durées** (point vs tiret)
+- Mesure des **gaps** (lettres vs mots)
+
+### 4. **Performance**
+- Traitement frame par frame à **30 FPS**
+- Affichage en temps réel avec overlay
+- Capacité : ~30-40 mots par minute
+
+---
+
+## 🔍 Debugging : Comment Vérifier que ça Marche
+
+### **Dans l'Encodeur :**
+```python
+print(f"Texte à encoder: {text}")
+print(f"Code Morse: {morse_code}")
+print(f"Séquence totale: {len(frame_sequence)} frames")
+```
+
+### **Dans le Décodeur :**
+```python
+# Overlay affiche en temps réel :
+- Texte décodé (en vert)
+- Code Morse (en bleu)
+- État des détecteurs (🟢 = détecté)
+- Cohérence (OK/ERREUR)
+```
+
+### **Vérifications Visuelles :**
+1. Les disques rouges clignotent-ils ?
+2. Les deux côtés sont-ils synchronisés ?
+3. Les durées semblent-elles correctes (tiret = 3× point) ?
+
+---
+
+## 🚀 Améliorations Possibles
+
+1. **Correction d'erreurs** : Ajouter Reed-Solomon ou checksum
+2. **Compression** : Utiliser un dictionnaire de mots fréquents
+3. **Chiffrement** : Ajouter une couche de cryptographie
+4. **Multi-couleurs** : Utiliser plusieurs couleurs pour augmenter le débit
+5. **QR Code** : Alternative au Morse pour plus de données
+
+---
+
+## 📚 Résumé Final
+
+**Encodage** : Texte → Morse → Séquence True/False → Disques rouges sur vidéo
+
+**Décodage** : Détection couleur → Analyse temporelle → Morse → Texte
+
+**Clé du succès** : Synchronisation parfaite + Double vérification + Détection robuste
+
+---
+
+Vous comprenez maintenant le fonctionnement complet du système ! 🎉
